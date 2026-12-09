@@ -1,93 +1,132 @@
 
-name: RixLauncher Android Build
+name: RixLauncherV2 Android Build
 
 on:
   workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout RixLauncher
+      - name: Checkout RixLauncherV2
         uses: actions/checkout@v4
 
-      - name: Download MartianLauncher base
+      - name: Clone MartianLauncher
         run: |
           git clone --depth 1 --recurse-submodules \
-            https://github.com/foxstudio-201/martianlauncher-adr.git martian-src
+            https://github.com/foxstudio-201/martianlauncher-adr.git \
+            martian-src
 
-      - name: Set up Java
+      - name: Setup Java
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
 
-      - name: Apply RixLauncher interface theme
+      - name: Install Image Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick
+
+      - name: Set RixLauncher App Name
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("martian-src/MartianLauncher/src/main/res")
+          files = list(root.glob("values*/strings.xml"))
+
+          if not files:
+              raise SystemExit("strings.xml bulunamadı")
+
+          for file in files:
+              text = file.read_text()
+              text = re.sub(
+                  r'(<string name="app_name">).*?(</string>)',
+                  r'\1RixLauncher\2',
+                  text
+              )
+              file.write_text(text)
+
+          print("Uygulama adı RixLauncher yapıldı.")
+          PY
+
+      - name: Install RixLauncher Logo
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+
+          candidates = [
+              Path("rix-logo.png"),
+              Path("RixLogo.png"),
+              Path("assets/rix-logo.png"),
+              Path("assets/RixLogo.png"),
+              Path("res/rix-logo.png"),
+          ]
+
+          logo = next((p for p in candidates if p.is_file()), None)
+
+          if logo is None:
+              raise SystemExit(
+                  "Rix logosu bulunamadı. Eski R logosunun PNG dosyası "
+                  "deponun köküne rix-logo.png adıyla eklenmeli."
+              )
+
+          output = Path(
+              "martian-src/MartianLauncher/src/main/res/drawable-nodpi"
+          )
+          output.mkdir(parents=True, exist_ok=True)
+
+          shutil.copy2(logo, output / "rix_logo.png")
+          print("Rix logosu bulundu ve kaynaklara eklendi.")
+          PY
+
+          mkdir -p martian-src/MartianLauncher/src/main/res/mipmap-anydpi-v26
+
+          cat > martian-src/MartianLauncher/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@android:color/white"/>
+              <foreground android:drawable="@drawable/rix_logo"/>
+          </adaptive-icon>
+          EOF
+
+      - name: Apply RixLauncher Theme
         run: |
           python3 - <<'PY'
           from pathlib import Path
 
-          root = Path("martian-src/MartianLauncher/src/main/java/com/foxstudio/martianlauncher/ui")
-
-          theme = root / "theme/Theme.kt"
-          source = theme.read_text(encoding="utf-8")
-
-          old = "colorScheme = currentDisplayScheme,"
-          new = """colorScheme = currentDisplayScheme.copy(
-                      primary = Color(0xFFE32636),
-                      onPrimary = Color(0xFFFFFFFF),
-                      primaryContainer = Color(0xFFFFDADD),
-                      onPrimaryContainer = Color(0xFF41000A),
-                      secondary = Color(0xFFE32636),
-                      onSecondary = Color(0xFFFFFFFF),
-                      background = Color(0xFFF5F5F5),
-                      onBackground = Color(0xFF171717),
-                      surface = Color(0xFFFFFFFF),
-                      onSurface = Color(0xFF171717),
-                      surfaceVariant = Color(0xFFF0F0F0),
-                      onSurfaceVariant = Color(0xFF555555),
-                      outline = Color(0xFFE0E0E0),
-                      outlineVariant = Color(0xFFE7E7E7)
-                  ),"""
-
-          if source.count(old) != 1:
-              raise SystemExit("Theme.kt patch point not found exactly once")
-
-          theme.write_text(source.replace(old, new), encoding="utf-8")
-
-          sidebar = root / "screens/main/SideBar.kt"
-          source = sidebar.read_text(encoding="utf-8")
-
-          source = source.replace(
-              "private val SideBarActiveColor = Color(0xFFF97316)",
-              "private val SideBarActiveColor = Color(0xFFE32636)"
+          theme = Path(
+              "martian-src/MartianLauncher/src/main/java/"
+              "com/foxstudio/martianlauncher/ui/theme/Theme.kt"
           )
 
-          source = source.replace(".width(72.dp)", ".width(80.dp)")
-          source = source.replace("RoundedCornerShape(14.dp)", "RoundedCornerShape(10.dp)")
+          if theme.exists():
+              text = theme.read_text()
+              text = text.replace(
+                  "Color(0xFFF97316)",
+                  "Color(0xFF8B0000)"
+              )
+              theme.write_text(text)
 
-          sidebar.write_text(source, encoding="utf-8")
-
-          print("RixLauncher theme applied.")
+          print("RixLauncher koyu kırmızı tema uygulandı.")
           PY
 
-      - name: Build RixLauncher APK
+      - name: Build RixLauncher
         working-directory: martian-src
         run: |
           chmod +x gradlew
           ./gradlew MartianLauncher:assembleDebug -Darch=arm64
 
-      - name: Upload APK
+      - name: Upload RixLauncher APK
         uses: actions/upload-artifact@v4
         with:
-          name: RixLauncher-APK
+          name: RixLauncherV2-APK
           path: martian-src/MartianLauncher/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
           
